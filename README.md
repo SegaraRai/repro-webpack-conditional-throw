@@ -1,8 +1,51 @@
 # Production minification moves a throw outside the condition guarding an inlined call
 
-The default production build throws even though both calls pass `false` and
-the source never enters the error branch. This was reduced from a Svelte
-runtime failure (`derived_references_self`). The example uses plain JS.
+Running the original file prints `ok` twice. Running the production bundle throws `Error: unexpected` before it prints anything.
+
+## Original source
+
+```js
+function fail() {
+  if (globalThis.debug) {
+    console.log("debug");
+    throw new Error("debug");
+  } else {
+    throw new Error("unexpected");
+  }
+}
+
+function run(enabled) {
+  if (enabled) {
+    fail();
+  }
+  console.log("ok");
+}
+
+run(false);
+run(false);
+```
+
+Both calls pass `false`, so `run` skips `fail()` and reaches `console.log("ok")` each time. The value of `globalThis.debug` is never read.
+
+## Production output
+
+The following excerpt omits the outer wrapper and adds whitespace.
+
+```js
+function e(e) {
+  if (e)
+    if (globalThis.debug) {
+      console.log(`debug`);
+      throw Error(`debug`);
+    }
+  throw Error(`unexpected`);
+  console.log(`ok`);
+}
+
+e(!1), e(!1);
+```
+
+Here `!1` means `false`. After inlining, the outer `if (e)` has no braces, so it guards only the inner `if (globalThis.debug)`. The following ``throw Error(`unexpected`)`` runs even when `e` is false.
 
 ## Reproduction
 
@@ -16,29 +59,7 @@ node build.cjs
 node dist/main.js
 ```
 
-## Expected
-
-Both programs print `ok` twice and exit successfully.
-
-## Actual
-
-The original program succeeds. The bundle exits with `Error: unexpected`.
-The relevant part of the generated function, with whitespace added, is
-
-```js
-function e(e) {
-  if (e)
-    if (globalThis.debug) {
-      console.log("debug");
-      throw Error("debug");
-    }
-  throw Error("unexpected");
-  console.log("ok");
-}
-```
-
-The last throw is unconditional. It should still be guarded by the outer
-`if (enabled)` after inlining `fail()`.
+## Versions tested
 
 | webpack | Result |
 | --- | --- |
@@ -48,4 +69,4 @@ The last throw is unconditional. It should still be guarded by the outer
 | [main at 5866b86](https://github.com/webpack/webpack/commit/5866b86eebc37c70b53b47deef324180ac42caab) | Fail |
 
 The main check used the upstream source with the dependencies installed for
-5.114.1. The attached lockfile pins the released version 5.114.1.
+5.114.1. The lockfile pins the released version 5.114.1.
